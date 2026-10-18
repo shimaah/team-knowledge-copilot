@@ -2,6 +2,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 
 const initialDocuments = [
   { name: "Employee Handbook.md", type: "Markdown", status: "Ready" },
@@ -43,7 +44,7 @@ export default function Home() {
   return (
     <main className="min-h-screen bg-[#f7f8f6] text-[#19352e] md:flex">
       <aside className="flex w-full flex-col border-b border-[#e4e9e4] bg-white p-5 md:min-h-screen md:w-64 md:border-b-0 md:border-r">
-        <a href="/" className="flex items-center gap-3">
+        <Link href="/" className="flex items-center gap-3">
           <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#103b31] text-lg font-bold text-white">
             K
           </span>
@@ -51,7 +52,7 @@ export default function Home() {
             <span className="block font-semibold">Knowledge Copilot</span>
             <span className="text-xs text-gray-500">Team workspace</span>
           </span>
-        </a>
+        </Link>
 
         <p className="mb-3 mt-9 text-xs font-semibold uppercase tracking-widest text-gray-400">
           Workspace
@@ -83,9 +84,9 @@ export default function Home() {
         </button>
 
         <div className="mt-auto hidden rounded-2xl bg-[#f5f7f3] p-4 md:block">
-          <p className="text-sm font-semibold">Your team's knowledge</p>
+          <p className="text-sm font-semibold">your team&apos;sknowledge</p>
           <p className="mt-2 text-xs leading-5 text-gray-500">
-            Find answers from your team's approved documentation, with sources
+            Find answers from your team&apos;s approved documentation, with sources
             you can verify.
           </p>
           <span className="mt-3 inline-flex items-center gap-2 text-xs text-[#28734f]">
@@ -103,7 +104,7 @@ export default function Home() {
             </p>
             <p className="mt-1 text-xs text-gray-500">
               {activeTab === "chat"
-                ? "Answers grounded in your team's knowledge"
+                ? "Answers grounded in your team&apos;s knowledge"
                 : "Manage the sources available to your copilot"}
             </p>
           </div>
@@ -126,7 +127,7 @@ export default function Home() {
                   What would you like to know?
                 </h1>
                 <p className="mt-4 max-w-xl text-sm leading-6 text-gray-500 md:text-base">
-                  Ask a question about your team's documentation. Your copilot
+                  Ask a question about your team&apos;s documentation. Your copilot
                   will help you find the answer and show where it came from.
                 </p>
 
@@ -182,7 +183,7 @@ export default function Home() {
                     sendMessage();
                   }
                 }}
-                placeholder="Ask anything about your team's knowledge..."
+                placeholder="Ask anything about your team&apos;s knowledge..."
                 rows={2}
                 className="w-full resize-none bg-transparent px-2 py-2 text-sm outline-none placeholder:text-gray-400"
               />
@@ -220,7 +221,7 @@ export default function Home() {
               <span className="text-3xl">⇧</span>
               <p className="mt-3 font-medium">Document upload comes next</p>
               <p className="mt-2 text-sm text-gray-500">
-                We'll add secure PDF, TXT, and Markdown uploads after the
+                We&apos;ll add secure PDF, TXT, and Markdown uploads after the
                 backend is ready.
               </p>
             </div>
