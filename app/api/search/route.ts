@@ -1,14 +1,17 @@
+import { generateAnswer } from "@/lib/ai/answer";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
-import { tokenize, rankChunks } from "@/lib/search/retrieval";
+import { GeminiEmbeddingProvider } from "@/lib/embeddings/gemini-provider";
 
 const searchSchema = z.object({
-    query: z.string().trim().min(1).max(2000),
-    conversationId: z.string().uuid().optional(),
-  });
+  query: z.string().trim().min(1).max(2000),
+  conversationId: z.string().uuid().optional(),
+});
 
-const PROMPT_VERSION = "keyword-search-v1";
+const PROMPT_VERSION = "semantic-search-v1";
+const SIMILARITY_THRESHOLD = 0.62;
+const MAX_RESULTS = 10;
 
 export async function POST(request: Request) {
   const startedAt = Date.now();
@@ -17,19 +20,19 @@ export async function POST(request: Request) {
     const supabase = await createClient();
 
     const {
-        data: { user: authenticatedUser },
-        error: authError,
-      } = await supabase.auth.getUser();
-      
-      if (authError || !authenticatedUser) {
-        return NextResponse.json(
-          { error: "You must be signed in to search." },
-          { status: 401 }
-        );
-      }
-      
-      const userId = authenticatedUser.id;
-   
+      data: { user: authenticatedUser },
+      error: authError,
+    } = await supabase.auth.getUser();
+
+    if (authError || !authenticatedUser) {
+      return NextResponse.json(
+        { error: "You must be signed in to search." },
+        { status: 401 }
+      );
+    }
+
+    const userId = authenticatedUser.id;
+
     async function logInteraction({
       outcome,
       contextRefs = [],
@@ -51,13 +54,13 @@ export async function POST(request: Request) {
           .insert({
             owner_id: userId,
             prompt_version: PROMPT_VERSION,
-            model: "keyword-search",
+            model: "gemini-embedding-001",
             input_context_refs: contextRefs,
             outcome,
             latency_ms: Date.now() - startedAt,
             token_usage: {},
             error_code: errorCode,
-            conversation_id: conversationId ?? null
+            conversation_id: conversationId,
           });
 
         if (error) {
@@ -70,81 +73,89 @@ export async function POST(request: Request) {
 
     let body: unknown;
 
-try {
-  body = await request.json();
-} catch {
-  await logInteraction({
-    outcome: "error",
-    errorCode: "INVALID_JSON",
-  });
+    try {
+      body = await request.json();
+    } catch {
+      await logInteraction({
+        outcome: "error",
+        errorCode: "INVALID_JSON",
+      });
 
-  return NextResponse.json(
-    { error: "Please provide a valid JSON request." },
-    { status: 400 }
-  );
-}
+      return NextResponse.json(
+        { error: "Please provide a valid JSON request." },
+        { status: 400 }
+      );
+    }
+
     const validation = searchSchema.safeParse(body);
 
     if (!validation.success) {
-        await logInteraction({
-          outcome: "error",
-          errorCode: "INVALID_SEARCH_INPUT",
-        });
-      
-        return NextResponse.json(
-          { error: "Please provide a valid search query." },
-          { status: 400 }
-        );
-      }
+      await logInteraction({
+        outcome: "error",
+        errorCode: "INVALID_SEARCH_INPUT",
+      });
+
+      return NextResponse.json(
+        { error: "Please provide a valid search query." },
+        { status: 400 }
+      );
+    }
+
     const conversationId = validation.data.conversationId ?? null;
 
     if (conversationId) {
-        const { data: conversation, error: conversationError } = await supabase
+      const { data: conversation, error: conversationError } =
+        await supabase
           .from("conversations")
           .select("id")
           .eq("id", conversationId)
           .eq("owner_id", userId)
           .maybeSingle();
-      
-        if (conversationError) {
-          console.error("Conversation ownership check failed:", conversationError);
-      
-          return NextResponse.json(
-            { error: "Could not verify the conversation." },
-            { status: 500 }
-          );
-        }
-      
-        if (!conversation) {
-          return NextResponse.json(
-            { error: "Conversation not found." },
-            { status: 404 }
-          );
-        }
+
+      if (conversationError) {
+        console.error(
+          "Conversation ownership check failed:",
+          conversationError
+        );
+
+        return NextResponse.json(
+          { error: "Could not verify the conversation." },
+          { status: 500 }
+        );
       }
+
+      if (!conversation) {
+        return NextResponse.json(
+          { error: "Conversation not found." },
+          { status: 404 }
+        );
+      }
+    }
 
     try {
-      const queryTerms = [...new Set(tokenize(validation.data.query))];
+      const embeddingProvider = new GeminiEmbeddingProvider();
 
-      if (queryTerms.length === 0) {
-        await logInteraction({ outcome: "abstained", conversationId: conversationId });
+      const queryEmbedding = await embeddingProvider.embed(
+        validation.data.query,
+        "RETRIEVAL_QUERY"
+      );
 
-        return NextResponse.json({ results: [], count: 0 });
-      }
+      const { data: results, error: searchError } = await supabase.rpc(
+        "match_document_chunks",
+        {
+          query_embedding: queryEmbedding,
+          match_threshold: SIMILARITY_THRESHOLD,
+          match_count: MAX_RESULTS,
+        }
+      );
 
-      const { data: chunks, error: chunksError } = await supabase
-        .from("document_chunks")
-        .select("id, document_id, content, chunk_index")
-        .eq("owner_id", userId)
-        .limit(500);
-
-      if (chunksError) {
-        console.error("Document search failed:", chunksError);
+      if (searchError) {
+        console.error("Semantic search failed:", searchError);
 
         await logInteraction({
           outcome: "error",
-          errorCode: "DOCUMENT_CHUNK_QUERY_FAILED",
-          conversationId
+          errorCode: "SEMANTIC_SEARCH_FAILED",
+          conversationId,
         });
 
         return NextResponse.json(
@@ -153,71 +164,51 @@ try {
         );
       }
 
-      const documentIds = [
-        ...new Set((chunks ?? []).map((chunk) => chunk.document_id)),
-      ];
+      type SearchResult = {
+        chunk_id: string;
+        document_id: string;
+        filename: string;
+        content: string;
+        chunk_index: number;
+        similarity: number;
+      };
+      
+      const searchResults = (results ?? []) as SearchResult[];
 
-      if (documentIds.length === 0) {
-        await logInteraction({ outcome: "abstained", conversationId: conversationId });
-
-        return NextResponse.json({ results: [], count: 0 });
-      }
-
-      const { data: documents, error: documentsError } = await supabase
-        .from("documents")
-        .select("id, filename")
-        .eq("owner_id", userId)
-        .in("id", documentIds);
-
-      if (documentsError) {
-        console.error("Document lookup failed:", documentsError);
-
-        await logInteraction({
-          outcome: "error",
-          errorCode: "DOCUMENT_LOOKUP_FAILED",
-          conversationId: conversationId
-        });
-
-        return NextResponse.json(
-          { error: "Could not retrieve document sources." },
-          { status: 500 }
-        );
-      }
-
-      const filenameById = new Map(
-        (documents ?? []).map((document) => [
-          document.id,
-          document.filename,
-        ])
-      );
-
-      const results = rankChunks(
-        chunks ?? [],
-        filenameById,
-        validation.data.query
-      );
-
-      await logInteraction({
-        outcome: results.length > 0 ? "success" : "abstained",
-        contextRefs: results.map((result) => ({
-          document_id: result.document_id,
-          chunk_id: result.chunk_id,
+const answer =
+  searchResults.length > 0
+    ? await generateAnswer({
+        question: validation.data.query,
+        sources: searchResults.map((result) => ({
+          filename: result.filename,
+          content: result.content,
           chunk_index: result.chunk_index,
         })),
-        conversationId: conversationId
-      });
+      })
+    : "I couldn't find relevant information in your uploaded documents.";
 
-      return NextResponse.json({
-        results,
-        count: results.length,
-      });
+await logInteraction({
+  outcome: searchResults.length > 0 ? "success" : "abstained",
+  contextRefs: searchResults.map((result) => ({
+    document_id: result.document_id,
+    chunk_id: result.chunk_id,
+    chunk_index: result.chunk_index,
+  })),
+  conversationId,
+});
+
+return NextResponse.json({
+  answer,
+  results: searchResults,
+  count: searchResults.length,
+});
     } catch (searchError) {
       console.error("Search operation failed:", searchError);
 
       await logInteraction({
         outcome: "error",
         errorCode: "SEARCH_OPERATION_FAILED",
-        conversationId
+        conversationId,
       });
 
       return NextResponse.json(

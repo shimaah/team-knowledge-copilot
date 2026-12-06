@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useEffect, useState } from "react";
@@ -35,14 +34,14 @@ export default function Home() {
   const [activeTab, setActiveTab] = useState<"chat" | "documents">("chat");
   const [question, setQuestion] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-const [isSearching, setIsSearching] = useState(false);
+  const [isSearching, setIsSearching] = useState(false);
   type DocumentItem = {
     id: string;
     name: string;
     type: string;
     status: string;
   };
-  
+
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState("");
@@ -55,15 +54,109 @@ const [isSearching, setIsSearching] = useState(false);
   const [authError, setAuthError] = useState("");
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [conversations, setConversations] = useState<Conversation[]>([]);
-const [isLoadingConversations, setIsLoadingConversations] = useState(true);
-const [isLoadingConversation, setIsLoadingConversation] = useState(false);
-const [conversationError, setConversationError] = useState("");
+  const [isLoadingConversations, setIsLoadingConversations] = useState(true);
+  const [isLoadingConversation, setIsLoadingConversation] = useState(false);
+  const [conversationError, setConversationError] = useState("");
 
-useEffect(() => {
-  let cancelled = false;
+  useEffect(() => {
+    let cancelled = false;
 
-  async function loadDocuments() {
-    setLoadingDocuments(true);
+    async function loadDocuments() {
+      setLoadingDocuments(true);
+      setDocumentsError("");
+
+      try {
+        const response = await fetch("/api/documents", {
+          cache: "no-store",
+        });
+
+        const result = await response.json();
+
+        if (!response.ok) {
+          throw new Error(result.error || "Unable to load your documents.");
+        }
+
+        const loadedDocuments: DocumentItem[] = result.documents.map(
+          (document: {
+            id: string;
+            filename: string;
+            mime_type: string;
+            status: string;
+          }) => ({
+            id: document.id,
+            name: document.filename,
+            type:
+              document.mime_type === "application/pdf"
+                ? "PDF"
+                : document.mime_type === "text/plain"
+                  ? "Text"
+                  : "Markdown",
+            status: document.status,
+          }),
+        );
+
+        if (!cancelled) {
+          setDocuments(loadedDocuments);
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setDocumentsError(
+            error instanceof Error
+              ? error.message
+              : "Unable to load your documents.",
+          );
+        }
+      } finally {
+        if (!cancelled) {
+          setLoadingDocuments(false);
+        }
+      }
+    }
+
+    async function loadConversations() {
+      setConversationError("");
+      setIsLoadingConversations(true);
+
+      try {
+        const response = await fetch("/api/conversations", {
+          cache: "no-store",
+        });
+
+        const result = await response.json();
+
+        if (!response.ok) {
+          throw new Error(
+            result.error || "Could not load conversation history.",
+          );
+        }
+
+        if (!cancelled) {
+          setConversations(result.conversations ?? []);
+        }
+      } catch (error) {
+        console.error("Failed to load conversation:", error);
+
+        setConversationError(
+          error instanceof Error
+            ? error.message
+            : "Could not load this conversation.",
+        );
+      } finally {
+        if (!cancelled) {
+          setIsLoadingConversations(false);
+        }
+      }
+    }
+
+    void loadDocuments();
+    void loadConversations();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  async function refreshDocuments() {
     setDocumentsError("");
 
     try {
@@ -74,12 +167,10 @@ useEffect(() => {
       const result = await response.json();
 
       if (!response.ok) {
-        throw new Error(
-          result.error || "Unable to load your documents."
-        );
+        throw new Error(result.error || "Unable to refresh documents.");
       }
 
-      const loadedDocuments: DocumentItem[] = result.documents.map(
+      const refreshedDocuments: DocumentItem[] = result.documents.map(
         (document: {
           id: string;
           filename: string;
@@ -95,377 +186,271 @@ useEffect(() => {
                 ? "Text"
                 : "Markdown",
           status: document.status,
-        })
+        }),
       );
 
-      if (!cancelled) {
-        setDocuments(loadedDocuments);
-      }
+      setDocuments(refreshedDocuments);
     } catch (error) {
-      if (!cancelled) {
-        setDocumentsError(
-          error instanceof Error
-            ? error.message
-            : "Unable to load your documents."
-        );
-      }
-    } finally {
-      if (!cancelled) {
-        setLoadingDocuments(false);
-      }
+      setDocumentsError(
+        error instanceof Error ? error.message : "Unable to refresh documents.",
+      );
     }
   }
+  async function handleSignOut() {
+    setAuthError("");
 
-  async function loadConversations() {
-    setConversationError("");
-    setIsLoadingConversations(true);
+    const supabase = createClient();
+    const { error } = await supabase.auth.signOut({ scope: "local" });
+
+    if (error) {
+      setAuthError("Unable to sign out. Please try again.");
+      return;
+    }
+
+    router.replace("/auth");
+    router.refresh();
+  }
+
+  async function handleDeleteDocument(id: string) {
+    const confirmed = window.confirm(
+      "Are you sure you want to delete this document? This cannot be undone.",
+    );
+
+    if (!confirmed) return;
+
+    setDeletingId(id);
+    setDeleteError("");
 
     try {
-      const response = await fetch("/api/conversations", {
-        cache: "no-store",
+      const response = await fetch("/api/documents", {
+        method: "DELETE",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ id }),
       });
 
       const result = await response.json();
 
       if (!response.ok) {
-        throw new Error(
-          result.error || "Could not load conversation history."
-        );
+        throw new Error(result.error || "Could not delete the document.");
       }
 
-      if (!cancelled) {
-        setConversations(result.conversations ?? []);
-      }
+      await refreshDocuments();
     } catch (error) {
-      console.error("Failed to load conversation:", error);
-    
-      setConversationError(
+      setDeleteError(
         error instanceof Error
           ? error.message
-          : "Could not load this conversation."
+          : "An unexpected error occurred while deleting.",
       );
     } finally {
-      if (!cancelled) {
-        setIsLoadingConversations(false);
-      }
+      setDeletingId(null);
     }
   }
 
-  void loadDocuments();
-  void loadConversations();
+  async function handleUpload(file: File | undefined) {
+    if (!file) return;
 
-  return () => {
-    cancelled = true;
-  };
-}, []);
+    setUploadError("");
+    setUploadSuccess("");
 
-async function refreshDocuments() {
-  setDocumentsError("");
+    const allowedExtensions = [".pdf", ".txt", ".md", ".markdown"];
+    const extension = file.name.slice(file.name.lastIndexOf(".")).toLowerCase();
 
-  try {
-    const response = await fetch("/api/documents", {
+    if (!allowedExtensions.includes(extension)) {
+      setUploadError("Choose a PDF, TXT, or Markdown file.");
+      return;
+    }
+
+    if (file.size === 0) {
+      setUploadError("The selected file is empty.");
+      return;
+    }
+
+    if (file.size > 10 * 1024 * 1024) {
+      setUploadError("The maximum file size is 10 MB.");
+      return;
+    }
+
+    setUploading(true);
+
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+
+      const response = await fetch("/api/documents", {
+        method: "POST",
+        body: formData,
+      });
+
+      const result = await response.json();
+
+      if (!response.ok) {
+        throw new Error(result.error || "Upload failed. Please try again.");
+      }
+
+      const uploaded = result.document;
+
+      const type =
+        uploaded.mime_type === "application/pdf"
+          ? "PDF"
+          : uploaded.mime_type === "text/plain"
+            ? "Text"
+            : "Markdown";
+
+      setDocuments((current) => [
+        {
+          id: uploaded.id,
+          name: uploaded.filename,
+          type,
+          status: uploaded.status,
+        },
+        ...current,
+      ]);
+
+      setUploadSuccess(`${uploaded.filename} uploaded. Processing...`);
+
+      try {
+        const processResponse = await fetch("/api/documents/process", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            documentId: uploaded.id,
+          }),
+        });
+
+        const processResult = await processResponse.json();
+
+        if (!processResponse.ok) {
+          await refreshDocuments();
+
+          setUploadSuccess("");
+          setUploadError(
+            processResult.error ||
+              "The file was uploaded, but processing failed.",
+          );
+          return;
+        }
+
+        await refreshDocuments();
+
+        setUploadSuccess(
+          `${uploaded.filename} processed successfully (${processResult.chunkCount} chunks).`,
+        );
+      } catch {
+        await refreshDocuments();
+
+        setUploadSuccess("");
+        setUploadError(
+          "The file was uploaded, but processing could not be confirmed. Please check the document status.",
+        );
+      }
+    } catch (error) {
+      setUploadError(
+        error instanceof Error
+          ? error.message
+          : "An unexpected error occurred.",
+      );
+    } finally {
+      setUploading(false);
+    }
+  }
+  async function refreshConversations() {
+    const response = await fetch("/api/conversations", {
       cache: "no-store",
     });
 
     const result = await response.json();
 
     if (!response.ok) {
-      throw new Error(result.error || "Unable to refresh documents.");
+      throw new Error(result.error || "Could not refresh conversations.");
     }
 
-    const refreshedDocuments: DocumentItem[] = result.documents.map(
-      (document: {
-        id: string;
-        filename: string;
-        mime_type: string;
-        status: string;
-      }) => ({
-        id: document.id,
-        name: document.filename,
-        type:
-          document.mime_type === "application/pdf"
-            ? "PDF"
-            : document.mime_type === "text/plain"
-              ? "Text"
-              : "Markdown",
-        status: document.status,
-      })
-    );
-
-    setDocuments(refreshedDocuments);
-  } catch (error) {
-    setDocumentsError(
-      error instanceof Error
-        ? error.message
-        : "Unable to refresh documents."
-    );
-  }
-}
-async function handleSignOut() {
-  setAuthError("");
-
-  const supabase = createClient();
-  const { error } = await supabase.auth.signOut({ scope: "local" });
-
-  if (error) {
-    setAuthError("Unable to sign out. Please try again.");
-    return;
+    setConversations(result.conversations ?? []);
   }
 
-  router.replace("/auth");
-  router.refresh();
-}
+  async function sendMessage(text = question) {
+    const trimmed = text.trim();
+    if (!trimmed || isSearching || isLoadingConversation) return;
 
-async function handleDeleteDocument(id: string) {
-  const confirmed = window.confirm(
-    "Are you sure you want to delete this document? This cannot be undone."
-  );
+    setQuestion("");
+    setActiveTab("chat");
+    setIsSearching(true);
 
-  if (!confirmed) return;
+    let currentConversationId = conversationId;
 
-  setDeletingId(id);
-  setDeleteError("");
-
-  try {
-    const response = await fetch("/api/documents", {
-      method: "DELETE",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ id }),
-    });
-
-    const result = await response.json();
-
-    if (!response.ok) {
-      throw new Error(result.error || "Could not delete the document.");
-    }
-
-    await refreshDocuments();
-  } catch (error) {
-    setDeleteError(
-      error instanceof Error
-        ? error.message
-        : "An unexpected error occurred while deleting."
-    );
-  } finally {
-    setDeletingId(null);
-  }
-}
-
-async function handleUpload(file: File | undefined) {
-  if (!file) return;
-
-  setUploadError("");
-  setUploadSuccess("");
-
-  const allowedExtensions = [".pdf", ".txt", ".md", ".markdown"];
-  const extension = file.name
-    .slice(file.name.lastIndexOf("."))
-    .toLowerCase();
-
-  if (!allowedExtensions.includes(extension)) {
-    setUploadError("Choose a PDF, TXT, or Markdown file.");
-    return;
-  }
-
-  if (file.size === 0) {
-    setUploadError("The selected file is empty.");
-    return;
-  }
-
-  if (file.size > 10 * 1024 * 1024) {
-    setUploadError("The maximum file size is 10 MB.");
-    return;
-  }
-
-  setUploading(true);
-
-  try {
-    const formData = new FormData();
-    formData.append("file", file);
-
-    const response = await fetch("/api/documents", {
-      method: "POST",
-      body: formData,
-    });
-
-    const result = await response.json();
-
-    if (!response.ok) {
-      throw new Error(result.error || "Upload failed. Please try again.");
-    }
-
-
-    const uploaded = result.document;
-
-    const type =
-      uploaded.mime_type === "application/pdf"
-        ? "PDF"
-        : uploaded.mime_type === "text/plain"
-          ? "Text"
-          : "Markdown";
-    
-    setDocuments((current) => [
-      {
-        id: uploaded.id,
-        name: uploaded.filename,
-        type,
-        status: uploaded.status,
-      },
-      ...current,
-    ]);
-    
-    setUploadSuccess(`${uploaded.filename} uploaded. Processing...`);
-    
     try {
-      const processResponse = await fetch("/api/documents/process", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          documentId: uploaded.id,
-        }),
-      });
-    
-      const processResult = await processResponse.json();
-    
-      if (!processResponse.ok) {
-        await refreshDocuments();
-      
-        setUploadSuccess("");
-        setUploadError(
-          processResult.error ||
-            "The file was uploaded, but processing failed."
-        );
-        return;
+      // 1. Create a conversation if this is the first question.
+      if (!currentConversationId) {
+        const conversationResponse = await fetch("/api/conversations", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: trimmed.slice(0, 80),
+          }),
+        });
+
+        const conversationResult = await conversationResponse.json();
+
+        if (!conversationResponse.ok) {
+          throw new Error(
+            conversationResult.error || "Could not create conversation.",
+          );
+        }
+
+        currentConversationId = conversationResult.conversation.id;
+        setConversationId(currentConversationId);
+        await refreshConversations();
       }
-    
-      await refreshDocuments();
-    
-      setUploadSuccess(
-        `${uploaded.filename} processed successfully (${processResult.chunkCount} chunks).`
-      );
-    } catch {
-      await refreshDocuments();
-    
-      setUploadSuccess("");
-      setUploadError(
-        "The file was uploaded, but processing could not be confirmed. Please check the document status."
-      );
-    }
-    
-  } catch (error) {
-    setUploadError(
-      error instanceof Error
-        ? error.message
-        : "An unexpected error occurred."
-    );
-  } finally {
-    setUploading(false);
-  }
-}
-async function refreshConversations() {
-  const response = await fetch("/api/conversations", {
-    cache: "no-store",
-  });
 
-  const result = await response.json();
+      // Helper to persist a message.
+      async function saveMessage(message: ChatMessage) {
+        const response = await fetch("/api/messages", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            conversationId: currentConversationId,
+            role: message.role,
+            content: message.content,
+            citations: message.citations ?? [],
+          }),
+        });
 
-  if (!response.ok) {
-    throw new Error(result.error || "Could not refresh conversations.");
-  }
+        const result = await response.json();
 
-  setConversations(result.conversations ?? []);
-}
+        if (!response.ok) {
+          throw new Error(result.error || "Could not save message.");
+        }
+      }
 
-async function sendMessage(text = question) {
-  const trimmed = text.trim();
-  if (!trimmed || isSearching || isLoadingConversation) return;
+      // 2. Save the user's question.
+      const userMessage: ChatMessage = {
+        role: "user",
+        content: trimmed,
+      };
 
-  setQuestion("");
-  setActiveTab("chat");
-  setIsSearching(true);
+      setMessages((current) => [...current, userMessage]);
+      await saveMessage(userMessage);
 
-  let currentConversationId = conversationId;
-
-  try {
-    // 1. Create a conversation if this is the first question.
-    if (!currentConversationId) {
-      const conversationResponse = await fetch("/api/conversations", {
+      // 3. Search uploaded documents.
+      const response = await fetch("/api/search", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          title: trimmed.slice(0, 80),
-        }),
-      });
-
-      const conversationResult = await conversationResponse.json();
-
-      if (!conversationResponse.ok) {
-        throw new Error(
-          conversationResult.error || "Could not create conversation."
-        );
-      }
-
-      currentConversationId = conversationResult.conversation.id;
-      setConversationId(currentConversationId);
-      await refreshConversations();
-    }
-
-    // Helper to persist a message.
-    async function saveMessage(message: ChatMessage) {
-      const response = await fetch("/api/messages", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+          query: trimmed,
           conversationId: currentConversationId,
-          role: message.role,
-          content: message.content,
-          citations: message.citations ?? [],
         }),
       });
 
       const result = await response.json();
 
       if (!response.ok) {
-        throw new Error(result.error || "Could not save message.");
+        throw new Error(result.error || "Search failed.");
       }
-    }
 
-    // 2. Save the user's question.
-    const userMessage: ChatMessage = {
-      role: "user",
-      content: trimmed,
-    };
-
-    setMessages((current) => [...current, userMessage]);
-    await saveMessage(userMessage);
-
-    // 3. Search uploaded documents.
-    const response = await fetch("/api/search", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ query: trimmed, conversationId: currentConversationId }),
-    });
-
-    const result = await response.json();
-
-    if (!response.ok) {
-      throw new Error(result.error || "Search failed.");
-    }
-
-    let assistantMessage: ChatMessage;
-
-    if (!result.results?.length) {
-      assistantMessage = {
-        role: "assistant",
-        content:
-          "I couldn't find relevant information in your uploaded documents.",
-      };
-    } else {
-      const citations: Citation[] = result.results.map(
+      const citations: Citation[] = (result.results ?? []).map(
         (item: {
           document_id: string;
           filename: string;
@@ -476,85 +461,79 @@ async function sendMessage(text = question) {
           filename: item.filename,
           chunkId: item.chunk_id,
           chunkIndex: item.chunk_index,
-        })
+        }),
       );
 
-      const answer = result.results
-        .map(
-          (item: { content: string; filename: string }) =>
-            `${item.content}\n\nSource: ${item.filename}`
-        )
-        .join("\n\n---\n\n");
-
-      assistantMessage = {
+      const assistantMessage: ChatMessage = {
         role: "assistant",
-        content: answer,
+        content:
+          typeof result.answer === "string" && result.answer.trim()
+            ? result.answer
+            : "I couldn't find relevant information in your uploaded documents.",
         citations,
       };
+
+      // 4. Display and save the assistant's response.
+      setMessages((current) => [...current, assistantMessage]);
+      await saveMessage(assistantMessage);
+    } catch (error) {
+      const errorMessage =
+        error instanceof Error
+          ? error.message
+          : "Something went wrong while processing your question.";
+
+      setMessages((current) => [
+        ...current,
+        { role: "assistant", content: errorMessage },
+      ]);
+    } finally {
+      setIsSearching(false);
     }
-
-    // 4. Display and save the assistant's response.
-    setMessages((current) => [...current, assistantMessage]);
-    await saveMessage(assistantMessage);
-  } catch (error) {
-    const errorMessage =
-      error instanceof Error
-        ? error.message
-        : "Something went wrong while processing your question.";
-
-    setMessages((current) => [
-      ...current,
-      { role: "assistant", content: errorMessage },
-    ]);
-  } finally {
-    setIsSearching(false);
   }
-}
 
+  async function loadConversation(conversationId: string) {
+    setIsLoadingConversation(true);
+    setMessages([]);
 
-async function loadConversation(conversationId: string) {
-  setIsLoadingConversation(true);
-  setMessages([]);
+    try {
+      const response = await fetch(
+        `/api/messages?conversationId=${encodeURIComponent(conversationId)}`,
+        { cache: "no-store" },
+      );
 
-  try {
-    const response = await fetch(
-      `/api/messages?conversationId=${encodeURIComponent(conversationId)}`,
-      { cache: "no-store" }
-    );
+      const result = await response.json();
 
-    const result = await response.json();
+      if (!response.ok) {
+        throw new Error(result.error || "Could not load conversation.");
+      }
 
-    if (!response.ok) {
-      throw new Error(result.error || "Could not load conversation.");
+      const loadedMessages: ChatMessage[] = result.messages.map(
+        (message: {
+          role: "user" | "assistant";
+          content: string;
+          citations?: Citation[];
+        }) => ({
+          role: message.role,
+          content: message.content,
+          citations: message.citations ?? [],
+        }),
+      );
+
+      setMessages(loadedMessages);
+      setConversationId(conversationId);
+      setActiveTab("chat");
+    } catch (error) {
+      console.error("Failed to load conversation:", error);
+      setMessages([
+        {
+          role: "assistant",
+          content: "Could not load this conversation. Please try again.",
+        },
+      ]);
+    } finally {
+      setIsLoadingConversation(false);
     }
-
-    const loadedMessages: ChatMessage[] = result.messages.map(
-      (message: {
-        role: "user" | "assistant";
-        content: string;
-        citations?: Citation[];
-      }) => ({
-        role: message.role,
-        content: message.content,
-        citations: message.citations ?? [],
-      })
-    );
-
-    setMessages(loadedMessages);
-    setConversationId(conversationId);
-    setActiveTab("chat");
-  } catch (error) {
-    console.error("Failed to load conversation:", error);
-    setMessages([
-      {
-        role: "assistant",
-        content: "Could not load this conversation. Please try again.",
-      },
-    ]);
-  } finally {
-    setIsLoadingConversation(false);
   }
-}
 
   return (
     <main className="min-h-screen bg-[#f7f8f6] text-[#19352e] md:flex">
@@ -599,61 +578,61 @@ async function loadConversation(conversationId: string) {
         </button>
 
         <div className="mt-8">
-  <div className="mb-3 flex items-center justify-between">
-    <p className="text-xs font-semibold uppercase tracking-widest text-gray-400">
-      Recent conversations
-    </p>
+          <div className="mb-3 flex items-center justify-between">
+            <p className="text-xs font-semibold uppercase tracking-widest text-gray-400">
+              Recent conversations
+            </p>
 
-    <button
-      type="button"
-      onClick={() => {
-        setConversationId(null);
-        setMessages([]);
-        setQuestion("");
-        setActiveTab("chat");
-      }}
-      className="text-xs font-medium text-[#28734f] hover:underline"
-    >
-      + New
-    </button>
-  </div>
+            <button
+              type="button"
+              onClick={() => {
+                setConversationId(null);
+                setMessages([]);
+                setQuestion("");
+                setActiveTab("chat");
+              }}
+              className="text-xs font-medium text-[#28734f] hover:underline"
+            >
+              + New
+            </button>
+          </div>
 
-  {isLoadingConversations ? (
-    <p className="px-2 py-3 text-xs text-gray-400">
-      Loading conversations...
-    </p>
-  ) : conversations.length === 0 ? (
-    <p className="px-2 py-3 text-xs leading-5 text-gray-400">
-      Your conversations will appear here.
-    </p>
-  ) : (
-    <div className="max-h-64 space-y-1 overflow-y-auto">
-      {conversations.map((conversation) => (
-        <button
-          key={conversation.id}
-          type="button"
-          onClick={() => {
-            void loadConversation(conversation.id);
-          }}
-          className={`w-full truncate rounded-xl px-3 py-2 text-left text-sm transition ${
-            conversationId === conversation.id
-              ? "bg-[#eaf3ed] font-medium text-[#14583e]"
-              : "text-gray-600 hover:bg-gray-50"
-          }`}
-          title={conversation.title}
-        >
-          {conversation.title}
-        </button>
-      ))}
-    </div>
-  )}
-</div>
+          {isLoadingConversations ? (
+            <p className="px-2 py-3 text-xs text-gray-400">
+              Loading conversations...
+            </p>
+          ) : conversations.length === 0 ? (
+            <p className="px-2 py-3 text-xs leading-5 text-gray-400">
+              Your conversations will appear here.
+            </p>
+          ) : (
+            <div className="max-h-64 space-y-1 overflow-y-auto">
+              {conversations.map((conversation) => (
+                <button
+                  key={conversation.id}
+                  type="button"
+                  onClick={() => {
+                    void loadConversation(conversation.id);
+                  }}
+                  className={`w-full truncate rounded-xl px-3 py-2 text-left text-sm transition ${
+                    conversationId === conversation.id
+                      ? "bg-[#eaf3ed] font-medium text-[#14583e]"
+                      : "text-gray-600 hover:bg-gray-50"
+                  }`}
+                  title={conversation.title}
+                >
+                  {conversation.title}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
 
         <div className="mt-auto hidden rounded-2xl bg-[#f5f7f3] p-4 md:block">
           <p className="text-sm font-semibold">your team&apos;sknowledge</p>
           <p className="mt-2 text-xs leading-5 text-gray-500">
-            Find answers from your team&apos;s approved documentation, with sources
-            you can verify.
+            Find answers from your team&apos;s approved documentation, with
+            sources you can verify.
           </p>
           <span className="mt-3 inline-flex items-center gap-2 text-xs text-[#28734f]">
             <span className="h-2 w-2 rounded-full bg-[#48a16c]" />
@@ -666,7 +645,9 @@ async function loadConversation(conversationId: string) {
         <header className="flex items-center justify-between border-b border-[#e4e9e4] bg-white px-5 py-4 md:px-9">
           <div>
             <p className="text-sm font-semibold">
-              {activeTab === "chat" ? "Ask your knowledge base" : "Your documents"}
+              {activeTab === "chat"
+                ? "Ask your knowledge base"
+                : "Your documents"}
             </p>
             <p className="mt-1 text-xs text-gray-500">
               {activeTab === "chat"
@@ -675,54 +656,52 @@ async function loadConversation(conversationId: string) {
             </p>
           </div>
           <span className="rounded-full border border-[#e1e8e0] px-3 py-1.5 text-xs text-gray-500">
-          <div className="flex items-center gap-3">
-  <span className="rounded-full border border-[#e1e8e0] px-3 py-1.5 text-xs text-gray-500">
-    Prototype
-  </span>
+            <div className="flex items-center gap-3">
+              <span className="rounded-full border border-[#e1e8e0] px-3 py-1.5 text-xs text-gray-500">
+                Prototype
+              </span>
 
-  <button
-    onClick={handleSignOut}
-    className="rounded-xl border border-gray-200 px-3 py-2 text-sm hover:bg-gray-50"
-  >
-    Sign out
-  </button>
-</div>
+              <button
+                onClick={handleSignOut}
+                className="rounded-xl border border-gray-200 px-3 py-2 text-sm hover:bg-gray-50"
+              >
+                Sign out
+              </button>
+            </div>
           </span>
         </header>
         {authError && (
-  <p role="alert" className="px-5 pt-3 text-sm text-red-600">
-    {authError}
-  </p>
-)}
-{conversationError && activeTab === "chat" && (
-  <div
-    role="alert"
-    className="mx-5 mt-3 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700"
-  >
-    <p>{conversationError}</p>
+          <p role="alert" className="px-5 pt-3 text-sm text-red-600">
+            {authError}
+          </p>
+        )}
+        {conversationError && activeTab === "chat" && (
+          <div
+            role="alert"
+            className="mx-5 mt-3 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700"
+          >
+            <p>{conversationError}</p>
 
-    <button
-      type="button"
-      onClick={() => {
-        if (conversationId) {
-          void loadConversation(conversationId);
-        }
-      }}
-      className="mt-2 font-semibold underline"
-    >
-      Try again
-    </button>
-  </div>
-)}
+            <button
+              type="button"
+              onClick={() => {
+                if (conversationId) {
+                  void loadConversation(conversationId);
+                }
+              }}
+              className="mt-2 font-semibold underline"
+            >
+              Try again
+            </button>
+          </div>
+        )}
         {activeTab === "chat" ? (
           <div className="mx-auto flex w-full max-w-4xl flex-1 flex-col px-5 py-8 md:px-10 md:py-12">
             {messages.length === 0 && isLoadingConversation ? (
-  <div className="my-auto text-center">
-    <p className="text-sm text-gray-500">
-      Loading conversation...
-    </p>
-  </div>
-) : messages.length === 0 ? (
+              <div className="my-auto text-center">
+                <p className="text-sm text-gray-500">Loading conversation...</p>
+              </div>
+            ) : messages.length === 0 ? (
               <div className="my-auto">
                 <span className="mb-5 inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-[#e4efe5] text-2xl">
                   ✳
@@ -734,8 +713,9 @@ async function loadConversation(conversationId: string) {
                   What would you like to know?
                 </h1>
                 <p className="mt-4 max-w-xl text-sm leading-6 text-gray-500 md:text-base">
-                  Ask a question about your team&apos;s documentation. Your copilot
-                  will help you find the answer and show where it came from.
+                  Ask a question about your team&apos;s documentation. Your
+                  copilot will help you find the answer and show where it came
+                  from.
                 </p>
 
                 <div className="mt-8 grid gap-3 sm:grid-cols-3">
@@ -753,57 +733,58 @@ async function loadConversation(conversationId: string) {
               </div>
             ) : (
               <div className="flex-1 space-y-6">
-  {messages.map((message, index) => (
-    <div
-      key={index}
-      className={`rounded-2xl p-4 text-sm leading-7 ${
-        message.role === "user"
-          ? "ml-auto max-w-[85%] bg-[#e5efe6]"
-          : "max-w-[90%] border border-[#e5e9e3] bg-white"
-      }`}
-    >
-      <p className="mb-1 text-xs font-semibold text-gray-500">
-        {message.role === "user" ? "You" : "Knowledge Copilot"}
-      </p>
+                {messages.map((message, index) => (
+                  <div
+                    key={index}
+                    className={`rounded-2xl p-4 text-sm leading-7 ${
+                      message.role === "user"
+                        ? "ml-auto max-w-[85%] bg-[#e5efe6]"
+                        : "max-w-[90%] border border-[#e5e9e3] bg-white"
+                    }`}
+                  >
+                    <p className="mb-1 text-xs font-semibold text-gray-500">
+                      {message.role === "user" ? "You" : "Knowledge Copilot"}
+                    </p>
 
-      <p className="whitespace-pre-wrap">{message.content}</p>
+                    <p className="whitespace-pre-wrap">{message.content}</p>
 
-      {message.role === "assistant" && message.citations?.length ? (
-        <div className="mt-4 border-t border-[#e5e9e3] pt-3">
-          <p className="mb-2 text-xs font-semibold text-[#43805e]">
-            SOURCES
-          </p>
+                    {message.role === "assistant" &&
+                    message.citations?.length ? (
+                      <div className="mt-4 border-t border-[#e5e9e3] pt-3">
+                        <p className="mb-2 text-xs font-semibold text-[#43805e]">
+                          SOURCES
+                        </p>
 
-          <ul className="space-y-2">
-            {message.citations.map((citation) => (
-              <li
-                key={citation.chunkId}
-                className="flex items-center gap-2 text-xs text-gray-500"
-              >
-                <span className="text-[#43805e]">↗</span>
-                <span>{citation.filename}</span>
-                <span className="text-gray-400">
-                  · Chunk {citation.chunkIndex + 1}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
-    </div>
-  ))}
+                        <ul className="space-y-2">
+                          {message.citations.map((citation) => (
+                            <li
+                              key={citation.chunkId}
+                              className="flex items-center gap-2 text-xs text-gray-500"
+                            >
+                              <span className="text-[#43805e]">↗</span>
+                              <span>{citation.filename}</span>
+                              <span className="text-gray-400">
+                                · Chunk {citation.chunkIndex + 1}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ) : null}
+                  </div>
+                ))}
 
-  {isSearching && (
-    <div className="max-w-[90%] rounded-2xl border border-[#e5e9e3] bg-white p-4">
-      <p className="text-xs font-semibold text-gray-500">
-        Knowledge Copilot
-      </p>
-      <p className="mt-2 text-sm text-gray-500">
-        Searching your documents...
-      </p>
-    </div>
-  )}
-</div>
+                {isSearching && (
+                  <div className="max-w-[90%] rounded-2xl border border-[#e5e9e3] bg-white p-4">
+                    <p className="text-xs font-semibold text-gray-500">
+                      Knowledge Copilot
+                    </p>
+                    <p className="mt-2 text-sm text-gray-500">
+                      Searching your documents...
+                    </p>
+                  </div>
+                )}
+              </div>
             )}
 
             <form
@@ -822,7 +803,7 @@ async function loadConversation(conversationId: string) {
                     sendMessage();
                   }
                 }}
-                placeholder="Ask anything about your team&apos;s knowledge..."
+                placeholder="Ask anything about your team's knowledge..."
                 rows={2}
                 className="w-full resize-none bg-transparent px-2 py-2 text-sm outline-none placeholder:text-gray-400"
               />
@@ -831,8 +812,10 @@ async function loadConversation(conversationId: string) {
                   Enter to send · Shift + Enter for a new line
                 </span>
                 <button
-  type="submit"
-  disabled={!question.trim() || isSearching || isLoadingConversation}
+                  type="submit"
+                  disabled={
+                    !question.trim() || isSearching || isLoadingConversation
+                  }
                   className="rounded-xl bg-[#164a39] px-4 py-2 text-sm font-medium text-white transition hover:bg-[#103b2e] disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   {isSearching ? "Searching..." : "Send ↗"}
@@ -848,7 +831,7 @@ async function loadConversation(conversationId: string) {
                   Knowledge sources
                 </h1>
                 <p className="mt-2 text-sm text-gray-500">
-                Documents uploaded to your private knowledge workspace.
+                  Documents uploaded to your private knowledge workspace.
                 </p>
               </div>
               <span className="rounded-xl bg-[#e5efe6] px-3 py-2 text-sm text-[#20563c]">
@@ -856,114 +839,118 @@ async function loadConversation(conversationId: string) {
               </span>
             </div>
 
-            
-<div className="mb-6 rounded-2xl border border-dashed border-[#b9cbb9] bg-white p-8 text-center">
-  <span className="text-3xl">⇧</span>
-  <p className="mt-3 font-medium">Upload a knowledge document</p>
-  <p className="mt-2 text-sm text-gray-500">
-    PDF, TXT, or Markdown · Maximum 10 MB
-  </p>
+            <div className="mb-6 rounded-2xl border border-dashed border-[#b9cbb9] bg-white p-8 text-center">
+              <span className="text-3xl">⇧</span>
+              <p className="mt-3 font-medium">Upload a knowledge document</p>
+              <p className="mt-2 text-sm text-gray-500">
+                PDF, TXT, or Markdown · Maximum 10 MB
+              </p>
 
-  <label className="mt-5 inline-flex cursor-pointer items-center rounded-xl bg-[#164a39] px-5 py-3 text-sm font-medium text-white hover:bg-[#103b2e]">
-    {uploading ? "Uploading..." : "Choose a file"}
-    <input
-      type="file"
-      accept=".pdf,.txt,.md,.markdown,application/pdf,text/plain,text/markdown"
-      disabled={uploading}
-      className="sr-only"
-      onChange={(event) => {
-        const file = event.target.files?.[0];
-        void handleUpload(file);
-        event.target.value = "";
-      }}
-    />
-  </label>
+              <label className="mt-5 inline-flex cursor-pointer items-center rounded-xl bg-[#164a39] px-5 py-3 text-sm font-medium text-white hover:bg-[#103b2e]">
+                {uploading ? "Uploading..." : "Choose a file"}
+                <input
+                  type="file"
+                  accept=".pdf,.txt,.md,.markdown,application/pdf,text/plain,text/markdown"
+                  disabled={uploading}
+                  className="sr-only"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    void handleUpload(file);
+                    event.target.value = "";
+                  }}
+                />
+              </label>
 
-  {uploadError && (
-    <p role="alert" className="mt-4 text-sm text-red-600">
-      {uploadError}
-    </p>
-  )}
+              {uploadError && (
+                <p role="alert" className="mt-4 text-sm text-red-600">
+                  {uploadError}
+                </p>
+              )}
 
-  {uploadSuccess && (
-    <p role="status" className="mt-4 text-sm text-green-700">
-      {uploadSuccess}
-    </p>
-  )}
-</div>
-{loadingDocuments && (
-  <p className="mb-4 text-sm text-gray-500">
-    Loading your documents...
-  </p>
-)}
+              {uploadSuccess && (
+                <p role="status" className="mt-4 text-sm text-green-700">
+                  {uploadSuccess}
+                </p>
+              )}
+            </div>
+            {loadingDocuments && (
+              <p className="mb-4 text-sm text-gray-500">
+                Loading your documents...
+              </p>
+            )}
 
-{documentsError && (
-  <div
-    role="alert"
-    className="mb-4 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700"
-  >
-    {documentsError}
-    <button
-      onClick={() => window.location.reload()}
-      className="ml-3 font-semibold underline"
-    >
-      Retry
-    </button>
-  </div>
-)}
-{deleteError && (
-  <p role="alert" className="mb-4 text-sm text-red-600">
-    {deleteError}
-  </p>
-)}
+            {documentsError && (
+              <div
+                role="alert"
+                className="mb-4 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700"
+              >
+                {documentsError}
+                <button
+                  onClick={() => window.location.reload()}
+                  className="ml-3 font-semibold underline"
+                >
+                  Retry
+                </button>
+              </div>
+            )}
+            {deleteError && (
+              <p role="alert" className="mb-4 text-sm text-red-600">
+                {deleteError}
+              </p>
+            )}
 
             <div className="overflow-hidden rounded-2xl border border-[#e3e8e1] bg-white">
-            {!loadingDocuments && documents.length === 0 ? (
-  <p className="p-8 text-center text-sm text-gray-500">
-    No documents yet. Upload your first knowledge source above.
-  </p>
-) : (documents.map((document) => (
-                <div
-                  key={document.id}
-                  className="flex items-center gap-3 border-b border-[#edf0eb] p-4 last:border-b-0"
-                >
-                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#f0f3ed] text-xs font-semibold">
-                    {document.type === "PDF"
-                      ? "PDF"
-                      : document.type === "Text"
-                        ? "TXT"
-                        : "MD"}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium">{document.name}</p>
-                    <p className="mt-1 text-xs text-gray-500">{document.type}</p>
+              {!loadingDocuments && documents.length === 0 ? (
+                <p className="p-8 text-center text-sm text-gray-500">
+                  No documents yet. Upload your first knowledge source above.
+                </p>
+              ) : (
+                documents.map((document) => (
+                  <div
+                    key={document.id}
+                    className="flex items-center gap-3 border-b border-[#edf0eb] p-4 last:border-b-0"
+                  >
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#f0f3ed] text-xs font-semibold">
+                      {document.type === "PDF"
+                        ? "PDF"
+                        : document.type === "Text"
+                          ? "TXT"
+                          : "MD"}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-medium">
+                        {document.name}
+                      </p>
+                      <p className="mt-1 text-xs text-gray-500">
+                        {document.type}
+                      </p>
+                    </div>
+                    <span className="rounded-full bg-[#e8f4e9] px-2.5 py-1 text-xs text-[#267044]">
+                      {document.status === "pending"
+                        ? "Pending"
+                        : document.status === "processing"
+                          ? "Processing"
+                          : document.status === "ready"
+                            ? "Ready"
+                            : document.status}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label={`Delete ${document.name}`}
+                      disabled={deletingId !== null}
+                      onClick={() => void handleDeleteDocument(document.id)}
+                      className="rounded-lg px-2 py-1 text-gray-400 hover:bg-red-50 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {deletingId === document.id ? "…" : "×"}
+                    </button>
                   </div>
-                  <span className="rounded-full bg-[#e8f4e9] px-2.5 py-1 text-xs text-[#267044]">
-                  {document.status === "pending"
-  ? "Pending"
-  : document.status === "processing"
-    ? "Processing"
-    : document.status === "ready"
-      ? "Ready"
-      : document.status}
-                  </span>
-                  <button
-  type="button"
-  aria-label={`Delete ${document.name}`}
-  disabled={deletingId !== null}
-  onClick={() => void handleDeleteDocument(document.id)}
-  className="rounded-lg px-2 py-1 text-gray-400 hover:bg-red-50 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-50"
->
-  {deletingId === document.id ? "…" : "×"}
-</button>
-                </div>
-              ))
+                ))
               )}
             </div>
             <p className="mt-4 text-xs leading-5 text-gray-400">
-  Your documents are stored securely in your private workspace.
-  You can delete a document at any time.
-</p>
+              Your documents are stored securely in your private workspace. You
+              can delete a document at any time.
+            </p>
           </div>
         )}
       </section>

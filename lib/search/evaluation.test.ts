@@ -1,4 +1,3 @@
-
 import { describe, it, expect } from "vitest";
 import { evaluateRetrieval } from "./evaluation";
 
@@ -57,18 +56,14 @@ describe("evaluateRetrieval", () => {
 
   it("returns zero accuracy when there are no evaluation cases", () => {
     const evaluation = evaluateRetrieval(chunks, filenames, []);
-  
+
     expect(evaluation.results).toEqual([]);
     expect(evaluation.total).toBe(0);
     expect(evaluation.passed).toBe(0);
     expect(evaluation.accuracy).toBe(0);
   });
   it("evaluates retrieval cases and calculates accuracy", () => {
-    const evaluation = evaluateRetrieval(
-      chunks,
-      filenames,
-      cases
-    );
+    const evaluation = evaluateRetrieval(chunks, filenames, cases);
 
     expect(evaluation.total).toBe(4);
     expect(evaluation.passed).toBe(4);
@@ -77,20 +72,15 @@ describe("evaluateRetrieval", () => {
   });
 
   it("reports a failed case when expected chunks are not retrieved", () => {
-    const evaluation = evaluateRetrieval(
-      chunks,
-      filenames,
-      [
-        {
-          name: "Incorrect expected chunk",
-          query: "annual leave notice",
-          expectedChunkIds: ["chunk-3"],
-        },
-      ]
-    );
+    const evaluation = evaluateRetrieval(chunks, filenames, [
+      {
+        name: "Incorrect expected chunk",
+        query: "annual leave notice",
+        expectedChunkIds: ["chunk-3"],
+      },
+    ]);
 
     expect(evaluation.passed).toBe(0);
     expect(evaluation.accuracy).toBe(0);
   });
 });
-

@@ -1,4 +1,3 @@
-
 import { rankChunks } from "./retrieval";
 
 type EvaluationChunk = {
@@ -24,7 +23,7 @@ export type EvaluationResult = {
 export function evaluateRetrieval(
   chunks: EvaluationChunk[],
   filenameById: Map<string, string>,
-  cases: EvaluationCase[]
+  cases: EvaluationCase[],
 ): {
   results: EvaluationResult[];
   total: number;
@@ -32,11 +31,9 @@ export function evaluateRetrieval(
   accuracy: number;
 } {
   const results = cases.map((testCase) => {
-    const actualChunkIds = rankChunks(
-      chunks,
-      filenameById,
-      testCase.query
-    ).map((result) => result.chunk_id);
+    const actualChunkIds = rankChunks(chunks, filenameById, testCase.query).map(
+      (result) => result.chunk_id,
+    );
 
     const expected = new Set(testCase.expectedChunkIds);
     const actual = new Set(actualChunkIds);

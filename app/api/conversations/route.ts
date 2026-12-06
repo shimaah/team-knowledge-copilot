@@ -1,4 +1,3 @@
-
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
@@ -19,7 +18,7 @@ export async function GET() {
     if (authError || !user) {
       return NextResponse.json(
         { error: "You must be signed in." },
-        { status: 401 }
+        { status: 401 },
       );
     }
 
@@ -35,7 +34,7 @@ export async function GET() {
 
       return NextResponse.json(
         { error: "Could not retrieve conversations." },
-        { status: 500 }
+        { status: 500 },
       );
     }
 
@@ -45,7 +44,7 @@ export async function GET() {
 
     return NextResponse.json(
       { error: "An unexpected error occurred." },
-      { status: 500 }
+      { status: 500 },
     );
   }
 }
@@ -62,17 +61,27 @@ export async function POST(request: Request) {
     if (authError || !user) {
       return NextResponse.json(
         { error: "You must be signed in." },
-        { status: 401 }
+        { status: 401 },
       );
     }
 
-    const body = await request.json();
+    let body: unknown;
+
+    try {
+      body = await request.json();
+    } catch {
+      return NextResponse.json(
+        { error: "Please provide valid JSON." },
+        { status: 400 },
+      );
+    }
+
     const validation = createConversationSchema.safeParse(body);
 
     if (!validation.success) {
       return NextResponse.json(
         { error: "Please provide a valid conversation title." },
-        { status: 400 }
+        { status: 400 },
       );
     }
 
@@ -90,7 +99,7 @@ export async function POST(request: Request) {
 
       return NextResponse.json(
         { error: "Could not create a conversation." },
-        { status: 500 }
+        { status: 500 },
       );
     }
 
@@ -100,7 +109,7 @@ export async function POST(request: Request) {
 
     return NextResponse.json(
       { error: "An unexpected error occurred." },
-      { status: 500 }
+      { status: 500 },
     );
   }
 }

@@ -1,4 +1,3 @@
-
 import { describe, expect, it } from "vitest";
 import { MockEmbeddingProvider } from "./mock-provider";
 import { EMBEDDING_DIMENSIONS } from "./provider";
@@ -8,7 +7,7 @@ describe("MockEmbeddingProvider", () => {
 
   it("rejects text containing no letters or numbers", async () => {
     await expect(provider.embed("!!! --- ...")).rejects.toThrow(
-      "Cannot generate an embedding for text without letters or numbers."
+      "Cannot generate an embedding for text without letters or numbers.",
     );
   });
   it("returns an embedding with the expected dimensions", async () => {
@@ -21,7 +20,7 @@ describe("MockEmbeddingProvider", () => {
     const embedding = await provider.embed("Annual leave policy");
 
     const magnitude = Math.sqrt(
-      embedding.reduce((sum, value) => sum + value ** 2, 0)
+      embedding.reduce((sum, value) => sum + value ** 2, 0),
     );
 
     expect(magnitude).toBeCloseTo(1, 10);
@@ -43,7 +42,7 @@ describe("MockEmbeddingProvider", () => {
 
   it("rejects empty text", async () => {
     await expect(provider.embed("   ")).rejects.toThrow(
-      "Cannot generate an embedding for empty text."
+      "Cannot generate an embedding for empty text.",
     );
   });
 });

@@ -1,5 +1,4 @@
-
-import { MockEmbeddingProvider } from "@/lib/embeddings/mock-provider";
+import { GeminiEmbeddingProvider } from "@/lib/embeddings/gemini-provider";
 import { createClient } from "@/lib/supabase/server";
 import {
   chunkDocumentText,
@@ -20,37 +19,40 @@ export async function POST(request: Request) {
     if (authError || !user) {
       return Response.json(
         { error: "You must be signed in." },
-        { status: 401 }
+        { status: 401 },
       );
     }
 
-    let body: { documentId?: unknown };
+    let body: unknown;
 
     try {
       body = await request.json();
     } catch {
-      return Response.json(
-        { error: "Invalid request body." },
-        { status: 400 }
-      );
+      return Response.json({ error: "Invalid request body." }, { status: 400 });
     }
 
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return Response.json({ error: "Invalid request body." }, { status: 400 });
+    }
+
+    const documentId = (body as { documentId?: unknown }).documentId;
+
     if (
-      typeof body.documentId !== "string" ||
+      typeof documentId !== "string" ||
       !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
-        body.documentId
+        documentId,
       )
     ) {
       return Response.json(
         { error: "A valid document ID is required." },
-        { status: 400 }
+        { status: 400 },
       );
     }
 
     const { data: document, error: lookupError } = await supabase
       .from("documents")
       .select("id, filename, storage_path, mime_type, status")
-      .eq("id", body.documentId)
+      .eq("id", documentId)
       .eq("owner_id", user.id)
       .maybeSingle();
 
@@ -59,21 +61,18 @@ export async function POST(request: Request) {
 
       return Response.json(
         { error: "Could not load the document." },
-        { status: 500 }
+        { status: 500 },
       );
     }
 
     if (!document) {
-      return Response.json(
-        { error: "Document not found." },
-        { status: 404 }
-      );
+      return Response.json({ error: "Document not found." }, { status: 404 });
     }
 
     if (!["pending", "failed"].includes(document.status)) {
       return Response.json(
         { error: "This document is already being processed or is ready." },
-        { status: 409 }
+        { status: 409 },
       );
     }
 
@@ -98,7 +97,7 @@ export async function POST(request: Request) {
 
       return Response.json(
         { error: "The document could not be started. Please retry." },
-        { status: 409 }
+        { status: 409 },
       );
     }
 
@@ -116,7 +115,7 @@ export async function POST(request: Request) {
       const text = await extractDocumentText(
         document.filename,
         document.mime_type,
-        buffer
+        buffer,
       );
 
       const chunks = chunkDocumentText(text);
@@ -136,30 +135,31 @@ export async function POST(request: Request) {
         throw new Error("Could not prepare document chunks.");
       }
 
-      
-const embeddingProvider = new MockEmbeddingProvider();
+      const embeddingProvider = new GeminiEmbeddingProvider();
 
-const rows = await Promise.all(
-  chunks.map(async (chunk) => ({
-    document_id: document.id,
-    owner_id: user.id,
-    chunk_index: chunk.chunkIndex,
-    content: chunk.content,
-    embedding: await embeddingProvider.embed(chunk.content),
-    page_number: null,
-    metadata: {},
-  }))
-);
+      const embeddings = await embeddingProvider.embedMany(
+        chunks.map((chunk) => chunk.content),
+        "RETRIEVAL_DOCUMENT",
+      );
 
-const { error: insertChunksError } = await supabase
-  .from("document_chunks")
-  .insert(rows);
+      const rows = chunks.map((chunk, index) => ({
+        document_id: document.id,
+        owner_id: user.id,
+        chunk_index: chunk.chunkIndex,
+        content: chunk.content,
+        embedding: embeddings[index],
+        page_number: null,
+        metadata: {},
+      }));
 
-if (insertChunksError) {
-  console.error("Chunk insertion failed:", insertChunksError);
-  throw new Error("Could not save extracted text and embeddings.");
-}
+      const { error: insertChunksError } = await supabase
+        .from("document_chunks")
+        .insert(rows);
 
+      if (insertChunksError) {
+        console.error("Chunk insertion failed:", insertChunksError);
+        throw new Error("Could not save extracted text and embeddings.");
+      }
 
       const { error: readyError } = await supabase
         .from("documents")
@@ -181,13 +181,10 @@ if (insertChunksError) {
           status: "ready",
           chunkCount: chunks.length,
         },
-        { status: 200 }
+        { status: 200 },
       );
     } catch (processingError) {
-      const message =
-        processingError instanceof Error
-          ? processingError.message
-          : "Document processing failed.";
+      const message = "Document processing failed. Please try again.";
 
       console.error("Document processing failed:", processingError);
 
@@ -206,7 +203,7 @@ if (insertChunksError) {
 
       return Response.json(
         { error: message, status: "failed" },
-        { status: 422 }
+        { status: 422 },
       );
     }
   } catch (error) {
@@ -214,7 +211,7 @@ if (insertChunksError) {
 
     return Response.json(
       { error: "An unexpected error occurred. Please try again." },
-      { status: 500 }
+      { status: 500 },
     );
   }
 }

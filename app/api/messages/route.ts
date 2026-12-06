@@ -1,4 +1,3 @@
-
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
@@ -29,17 +28,20 @@ export async function GET(request: Request) {
     if (authError || !user) {
       return NextResponse.json(
         { error: "You must be signed in." },
-        { status: 401 }
+        { status: 401 },
       );
     }
 
     const { searchParams } = new URL(request.url);
     const conversationId = searchParams.get("conversationId");
 
-    if (!conversationId || !z.string().uuid().safeParse(conversationId).success) {
+    if (
+      !conversationId ||
+      !z.string().uuid().safeParse(conversationId).success
+    ) {
       return NextResponse.json(
         { error: "A valid conversation ID is required." },
-        { status: 400 }
+        { status: 400 },
       );
     }
 
@@ -55,7 +57,7 @@ export async function GET(request: Request) {
 
       return NextResponse.json(
         { error: "Could not retrieve messages." },
-        { status: 500 }
+        { status: 500 },
       );
     }
 
@@ -65,7 +67,7 @@ export async function GET(request: Request) {
 
     return NextResponse.json(
       { error: "An unexpected error occurred." },
-      { status: 500 }
+      { status: 500 },
     );
   }
 }
@@ -82,7 +84,7 @@ export async function POST(request: Request) {
     if (authError || !user) {
       return NextResponse.json(
         { error: "You must be signed in." },
-        { status: 401 }
+        { status: 401 },
       );
     }
 
@@ -92,11 +94,103 @@ export async function POST(request: Request) {
     if (!validation.success) {
       return NextResponse.json(
         { error: "Please provide valid message details." },
-        { status: 400 }
+        { status: 400 },
       );
     }
 
     const { conversationId, role, content, citations } = validation.data;
+
+    if (citations.length > 0) {
+      const chunkIds = citations.map((citation) => citation.chunkId);
+      const documentIds = citations.map((citation) => citation.documentId);
+
+      const { data: validChunks, error: citationError } = await supabase
+        .from("document_chunks")
+        .select("id, document_id")
+        .eq("owner_id", user.id)
+        .in("id", chunkIds)
+        .in("document_id", documentIds);
+
+      if (citationError) {
+        console.error("Citation ownership check failed:", citationError);
+
+        return NextResponse.json(
+          { error: "Could not verify message citations." },
+          { status: 500 },
+        );
+      }
+
+      const validChunkPairs = new Set(
+        (validChunks ?? []).map((chunk) => `${chunk.id}:${chunk.document_id}`),
+      );
+
+      const allCitationsValid = citations.every((citation) =>
+        validChunkPairs.has(`${citation.chunkId}:${citation.documentId}`),
+      );
+
+      if (!allCitationsValid) {
+        return NextResponse.json(
+          { error: "One or more citations are invalid." },
+          { status: 400 },
+        );
+      }
+      const { data: validDocuments, error: documentError } = await supabase
+        .from("documents")
+        .select("id, filename")
+        .eq("owner_id", user.id)
+        .in("id", documentIds);
+
+      if (documentError) {
+        console.error("Citation document verification failed:", documentError);
+
+        return NextResponse.json(
+          { error: "Could not verify citation documents." },
+          { status: 500 },
+        );
+      }
+
+      const filenameByDocumentId = new Map(
+        (validDocuments ?? []).map((document) => [
+          document.id,
+          document.filename,
+        ]),
+      );
+
+      const allFilenamesValid = citations.every(
+        (citation) =>
+          filenameByDocumentId.get(citation.documentId) === citation.filename,
+      );
+
+      if (!allFilenamesValid) {
+        return NextResponse.json(
+          { error: "One or more citation filenames are invalid." },
+          { status: 400 },
+        );
+      }
+    }
+
+    const { data: conversation, error: conversationError } = await supabase
+      .from("conversations")
+      .select("id")
+      .eq("id", conversationId)
+      .eq("owner_id", user.id)
+      .maybeSingle();
+
+    if (conversationError) {
+      console.error("Conversation ownership check failed:", conversationError);
+
+      return NextResponse.json(
+        { error: "Could not verify the conversation." },
+        { status: 500 },
+      );
+    }
+
+    if (!conversation) {
+      return NextResponse.json(
+        { error: "Conversation not found." },
+        { status: 404 },
+      );
+    }
 
     const { data, error } = await supabase
       .from("messages")
@@ -115,7 +209,7 @@ export async function POST(request: Request) {
 
       return NextResponse.json(
         { error: "Could not save the message." },
-        { status: 500 }
+        { status: 500 },
       );
     }
 
@@ -135,7 +229,7 @@ export async function POST(request: Request) {
 
     return NextResponse.json(
       { error: "An unexpected error occurred." },
-      { status: 500 }
+      { status: 500 },
     );
   }
 }

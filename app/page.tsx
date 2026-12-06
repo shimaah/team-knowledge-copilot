@@ -1,4 +1,3 @@
-
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
@@ -14,17 +13,17 @@ function DashboardLoading() {
 }
 
 async function ProtectedDashboard() {
-    await connection();
-  
-    const supabase = await createClient();
-    const { data, error } = await supabase.auth.getClaims();
-  
-    if (error || !data?.claims) {
-      redirect("/auth");
-    }
-  
-    return <Dashboard />;
+  await connection();
+
+  const supabase = await createClient();
+  const { data, error } = await supabase.auth.getClaims();
+
+  if (error || !data?.claims) {
+    redirect("/auth");
   }
+
+  return <Dashboard />;
+}
 
 export default function HomePage() {
   return (

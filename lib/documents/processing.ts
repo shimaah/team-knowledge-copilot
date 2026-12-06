@@ -1,4 +1,4 @@
-
+import "pdf-parse/worker";
 import { PDFParse } from "pdf-parse";
 
 const MAX_EXTRACTED_CHARACTERS = 500_000;
@@ -13,7 +13,7 @@ export type TextChunk = {
 export async function extractDocumentText(
   filename: string,
   mimeType: string,
-  buffer: ArrayBuffer
+  buffer: ArrayBuffer,
 ): Promise<string> {
   const extension = filename.includes(".")
     ? filename.slice(filename.lastIndexOf(".")).toLowerCase()
@@ -48,14 +48,12 @@ export async function extractDocumentText(
     .trim();
 
   if (!normalizedText) {
-    throw new Error(
-      "No readable text was found in this document."
-    );
+    throw new Error("No readable text was found in this document.");
   }
 
   if (normalizedText.length > MAX_EXTRACTED_CHARACTERS) {
     throw new Error(
-      "The extracted document text exceeds the processing limit."
+      "The extracted document text exceeds the processing limit.",
     );
   }
 
@@ -64,43 +62,57 @@ export async function extractDocumentText(
 
 export function chunkDocumentText(text: string): TextChunk[] {
   const normalizedText = text.trim();
+  if (!normalizedText) return [];
 
-  if (!normalizedText) {
-    return [];
+  const sectionHeadingPattern =
+    /^(SKILLS|TOOLS|LANGUAGES|ABOUT ME|EXPERIENCE|EDUCATION|CERTIFICATIONS|PROJECTS|SUMMARY|OBJECTIVE)$/i;
+
+  const lines = normalizedText.split("\n");
+  const sections: string[] = [];
+  let currentSection: string[] = [];
+
+  for (const line of lines) {
+    if (sectionHeadingPattern.test(line.trim()) && currentSection.length > 0) {
+      sections.push(currentSection.join("\n").trim());
+      currentSection = [];
+    }
+
+    currentSection.push(line);
+  }
+
+  if (currentSection.length > 0) {
+    sections.push(currentSection.join("\n").trim());
   }
 
   const chunks: TextChunk[] = [];
-  let start = 0;
 
-  while (start < normalizedText.length) {
-    let end = Math.min(
-      start + CHUNK_SIZE,
-      normalizedText.length
-    );
+  for (const section of sections) {
+    let start = 0;
 
-    if (end < normalizedText.length) {
-      const boundary = normalizedText.lastIndexOf(" ", end);
+    while (start < section.length) {
+      let end = Math.min(start + CHUNK_SIZE, section.length);
 
-      // Avoid creating very short chunks just to find a word boundary.
-      if (boundary > start + CHUNK_SIZE * 0.7) {
-        end = boundary;
+      if (end < section.length) {
+        const boundary = section.lastIndexOf(" ", end);
+
+        if (boundary > start + CHUNK_SIZE * 0.7) {
+          end = boundary;
+        }
       }
+
+      const content = section.slice(start, end).trim();
+
+      if (content) {
+        chunks.push({
+          chunkIndex: chunks.length,
+          content,
+        });
+      }
+
+      if (end >= section.length) break;
+
+      start = Math.max(end - CHUNK_OVERLAP, start + 1);
     }
-
-    const content = normalizedText.slice(start, end).trim();
-
-    if (content) {
-      chunks.push({
-        chunkIndex: chunks.length,
-        content,
-      });
-    }
-
-    if (end >= normalizedText.length) {
-      break;
-    }
-
-    start = Math.max(end - CHUNK_OVERLAP, start + 1);
   }
 
   return chunks;

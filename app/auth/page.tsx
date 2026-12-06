@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useState, type FormEvent } from "react";
@@ -33,7 +32,7 @@ export default function AuthPage() {
 
         if (!data.session) {
           setMessage(
-            "Account created. Check your email to confirm your account before signing in."
+            "Account created. Check your email to confirm your account before signing in.",
           );
         } else {
           router.replace("/");
@@ -54,7 +53,7 @@ export default function AuthPage() {
       setError(
         err instanceof Error
           ? err.message
-          : "Something went wrong. Please try again."
+          : "Something went wrong. Please try again.",
       );
     } finally {
       setLoading(false);
@@ -114,7 +113,7 @@ export default function AuthPage() {
                 mode === "login" ? "current-password" : "new-password"
               }
               required
-              minLength={6}
+              minLength={5}
               value={password}
               onChange={(event) => setPassword(event.target.value)}
               className="w-full rounded-xl border border-gray-200 px-4 py-3 text-sm outline-none focus:border-[#43805e] focus:ring-2 focus:ring-[#43805e]/15"
@@ -123,13 +122,19 @@ export default function AuthPage() {
           </div>
 
           {error && (
-            <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">
+            <p
+              role="alert"
+              className="rounded-xl bg-red-50 p-3 text-sm text-red-700"
+            >
               {error}
             </p>
           )}
 
           {message && (
-            <p role="status" className="rounded-xl bg-green-50 p-3 text-sm text-green-800">
+            <p
+              role="status"
+              className="rounded-xl bg-green-50 p-3 text-sm text-green-800"
+            >
               {message}
             </p>
           )}
