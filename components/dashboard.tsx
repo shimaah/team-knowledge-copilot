@@ -805,11 +805,6 @@ export default function Home() {
                   aria-live="polite"
                   className="space-y-6 py-2"
                 >
-                  <div className="flex items-center gap-3 text-sm text-gray-500">
-                    <span className="h-4 w-4 animate-spin rounded-full border-2 border-[#dce8dd] border-t-[#28734f]" />
-                    Loading conversation...
-                  </div>
-
                   <div className="max-w-[90%] animate-pulse space-y-3 rounded-2xl border border-[#e5e9e3] bg-white p-4">
                     <div className="h-3 w-24 rounded bg-gray-200" />
                     <div className="h-3 w-full rounded bg-gray-100" />
