@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { NextResponse, connection } from "next/server";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 
@@ -17,13 +17,19 @@ const messageSchema = z.object({
 });
 
 export async function GET(request: Request) {
+  await connection();
+  const startedAt = performance.now();
+
   try {
     const supabase = await createClient();
+    const clientCreatedAt = performance.now();
 
     const {
       data: { user },
       error: authError,
     } = await supabase.auth.getUser();
+
+    const authenticatedAt = performance.now();
 
     if (authError || !user) {
       return NextResponse.json(
@@ -52,6 +58,16 @@ export async function GET(request: Request) {
       .eq("conversation_id", conversationId)
       .order("created_at", { ascending: true });
 
+    const queryFinishedAt = performance.now();
+
+    console.info("Message retrieval performance:", {
+      clientCreationMs: Math.round(clientCreatedAt - startedAt),
+      authenticationMs: Math.round(authenticatedAt - clientCreatedAt),
+      databaseQueryMs: Math.round(queryFinishedAt - authenticatedAt),
+      totalMs: Math.round(queryFinishedAt - startedAt),
+      messageCount: data?.length ?? 0,
+    });
+
     if (error) {
       console.error("Message retrieval failed:", error);
 
@@ -74,6 +90,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
+    await connection();
     const supabase = await createClient();
 
     const {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
@@ -61,7 +61,15 @@ export default function Home() {
     string | null
   >(null);
   const [conversationDeleteError, setConversationDeleteError] = useState("");
+  const conversationRequestId = useRef(0);
 
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({
+      behavior: isLoadingConversation ? "auto" : "smooth",
+      block: "end",
+    });
+  }, [messages, isLoadingConversation, isSearching]);
   useEffect(() => {
     let cancelled = false;
 
@@ -528,9 +536,9 @@ export default function Home() {
         citations,
       };
 
-      // 4. Display and save the assistant's response.
-      setMessages((current) => [...current, assistantMessage]);
+      // 4. Save and display the assistant's response.
       await saveMessage(assistantMessage);
+      setMessages((current) => [...current, assistantMessage]);
     } catch (error) {
       const errorMessage =
         error instanceof Error
@@ -546,13 +554,18 @@ export default function Home() {
     }
   }
 
-  async function loadConversation(conversationId: string) {
+  async function loadConversation(id: string) {
+    const requestId = ++conversationRequestId.current;
+
     setIsLoadingConversation(true);
+    setConversationError("");
+    setConversationId(id);
+    setActiveTab("chat");
     setMessages([]);
 
     try {
       const response = await fetch(
-        `/api/messages?conversationId=${encodeURIComponent(conversationId)}`,
+        `/api/messages?conversationId=${encodeURIComponent(id)}`,
         { cache: "no-store" },
       );
 
@@ -561,6 +574,9 @@ export default function Home() {
       if (!response.ok) {
         throw new Error(result.error || "Could not load conversation.");
       }
+
+      // Ignore responses from conversations that are no longer selected.
+      if (requestId !== conversationRequestId.current) return;
 
       const loadedMessages: ChatMessage[] = result.messages.map(
         (message: {
@@ -575,24 +591,26 @@ export default function Home() {
       );
 
       setMessages(loadedMessages);
-      setConversationId(conversationId);
-      setActiveTab("chat");
     } catch (error) {
+      if (requestId !== conversationRequestId.current) return;
+
       console.error("Failed to load conversation:", error);
-      setMessages([
-        {
-          role: "assistant",
-          content: "Could not load this conversation. Please try again.",
-        },
-      ]);
+
+      setConversationError(
+        error instanceof Error
+          ? error.message
+          : "Could not load this conversation.",
+      );
     } finally {
-      setIsLoadingConversation(false);
+      if (requestId === conversationRequestId.current) {
+        setIsLoadingConversation(false);
+      }
     }
   }
 
   return (
-    <main className="min-h-screen bg-[#f7f8f6] text-[#19352e] md:flex">
-      <aside className="flex w-full flex-col border-b border-[#e4e9e4] bg-white p-5 md:min-h-screen md:w-64 md:border-b-0 md:border-r">
+    <main className="min-h-screen bg-[#f7f8f6] text-[#19352e] md:flex md:h-dvh md:overflow-hidden">
+      <aside className="flex w-full flex-col border-b border-[#e4e9e4] bg-white p-5 md:min-h-screen md:w-64 md:border-b-0 md:border-r md:h-dvh md:overflow-y-auto">
         <Link href="/" className="flex items-center gap-3">
           <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#103b31] text-lg font-bold text-white">
             K
@@ -641,9 +659,12 @@ export default function Home() {
             <button
               type="button"
               onClick={() => {
+                conversationRequestId.current += 1;
                 setConversationId(null);
                 setMessages([]);
                 setQuestion("");
+                setIsLoadingConversation(false);
+                setConversationError("");
                 setActiveTab("chat");
               }}
               className="text-xs font-medium text-[#28734f] hover:underline"
@@ -676,9 +697,7 @@ export default function Home() {
                     onClick={() => {
                       void loadConversation(conversation.id);
                     }}
-                    disabled={
-                      isLoadingConversation || deletingConversationId !== null
-                    }
+                    disabled={deletingConversationId !== null}
                     className="min-w-0 flex-1 truncate px-3 py-2 text-left text-sm disabled:cursor-wait"
                     title={conversation.title}
                   >
@@ -723,8 +742,8 @@ export default function Home() {
         </div>
       </aside>
 
-      <section className="flex min-h-[80vh] min-w-0 flex-1 flex-col md:min-h-screen">
-        <header className="flex items-center justify-between border-b border-[#e4e9e4] bg-white px-5 py-4 md:px-9">
+      <section className="flex min-h-[80vh] min-w-0 flex-1 flex-col md:h-dvh md:min-h-0">
+        <header className="flex shrink-0 items-center justify-between border-b border-[#e4e9e4] bg-white px-5 py-4 md:px-9">
           <div>
             <p className="text-sm font-semibold">
               {activeTab === "chat"
@@ -778,103 +797,130 @@ export default function Home() {
           </div>
         )}
         {activeTab === "chat" ? (
-          <div className="mx-auto flex w-full max-w-4xl flex-1 flex-col px-5 py-8 md:px-10 md:py-12">
-            {messages.length === 0 && isLoadingConversation ? (
-              <div className="my-auto text-center">
-                <p className="text-sm text-gray-500">Loading conversation...</p>
-              </div>
-            ) : messages.length === 0 ? (
-              <div className="my-auto">
-                <span className="mb-5 inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-[#e4efe5] text-2xl">
-                  ✳
-                </span>
-                <p className="mb-3 text-sm font-medium text-[#43805e]">
-                  YOUR TEAM&apos;S KNOWLEDGE, MADE ACCESSIBLE
-                </p>
-                <h1 className="max-w-2xl text-3xl font-semibold leading-tight tracking-tight md:text-5xl">
-                  What would you like to know?
-                </h1>
-                <p className="mt-4 max-w-xl text-sm leading-6 text-gray-500 md:text-base">
-                  Ask a question about your team&apos;s documentation. Your
-                  copilot will help you find the answer and show where it came
-                  from.
-                </p>
+          <div className="mx-auto flex min-h-0 w-full max-w-4xl flex-1 flex-col overflow-hidden px-5 py-8 md:px-10 md:py-12">
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+              {messages.length === 0 && isLoadingConversation ? (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="space-y-6 py-2"
+                >
+                  <div className="flex items-center gap-3 text-sm text-gray-500">
+                    <span className="h-4 w-4 animate-spin rounded-full border-2 border-[#dce8dd] border-t-[#28734f]" />
+                    Loading conversation...
+                  </div>
 
-                <div className="mt-8 grid gap-3 sm:grid-cols-3">
-                  {suggestions.map((suggestion) => (
-                    <button
-                      key={suggestion}
-                      onClick={() => sendMessage(suggestion)}
-                      className="rounded-2xl border border-[#e2e8e1] bg-white p-4 text-left text-sm leading-6 transition hover:border-[#8eb49a] hover:shadow-sm"
-                    >
-                      <span className="mb-4 block text-[#4d8b67]">↗</span>
-                      {suggestion}
-                    </button>
-                  ))}
+                  <div className="max-w-[90%] animate-pulse space-y-3 rounded-2xl border border-[#e5e9e3] bg-white p-4">
+                    <div className="h-3 w-24 rounded bg-gray-200" />
+                    <div className="h-3 w-full rounded bg-gray-100" />
+                    <div className="h-3 w-4/5 rounded bg-gray-100" />
+                  </div>
+
+                  <div className="ml-auto max-w-[75%] animate-pulse space-y-3 rounded-2xl bg-[#e5efe6] p-4">
+                    <div className="h-3 w-20 rounded bg-[#d1e2d3]" />
+                    <div className="h-3 w-full rounded bg-[#d1e2d3]" />
+                  </div>
+
+                  <div className="max-w-[90%] animate-pulse space-y-3 rounded-2xl border border-[#e5e9e3] bg-white p-4">
+                    <div className="h-3 w-28 rounded bg-gray-200" />
+                    <div className="h-3 w-full rounded bg-gray-100" />
+                    <div className="h-3 w-3/4 rounded bg-gray-100" />
+                  </div>
                 </div>
-              </div>
-            ) : (
-              <div className="flex-1 space-y-6">
-                {messages.map((message, index) => (
-                  <div
-                    key={index}
-                    className={`rounded-2xl p-4 text-sm leading-7 ${
-                      message.role === "user"
-                        ? "ml-auto max-w-[85%] bg-[#e5efe6]"
-                        : "max-w-[90%] border border-[#e5e9e3] bg-white"
-                    }`}
-                  >
-                    <p className="mb-1 text-xs font-semibold text-gray-500">
-                      {message.role === "user" ? "You" : "Knowledge Copilot"}
-                    </p>
+              ) : messages.length === 0 ? (
+                <div className="my-auto">
+                  <span className="mb-5 inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-[#e4efe5] text-2xl">
+                    ✳
+                  </span>
+                  <p className="mb-3 text-sm font-medium text-[#43805e]">
+                    YOUR TEAM&apos;S KNOWLEDGE, MADE ACCESSIBLE
+                  </p>
+                  <h1 className="max-w-2xl text-3xl font-semibold leading-tight tracking-tight md:text-5xl">
+                    What would you like to know?
+                  </h1>
+                  <p className="mt-4 max-w-xl text-sm leading-6 text-gray-500 md:text-base">
+                    Ask a question about your team&apos;s documentation. Your
+                    copilot will help you find the answer and show where it came
+                    from.
+                  </p>
 
-                    <p className="whitespace-pre-wrap">{message.content}</p>
-
-                    {message.role === "assistant" &&
-                    message.citations?.length ? (
-                      <div className="mt-4 border-t border-[#e5e9e3] pt-3">
-                        <p className="mb-2 text-xs font-semibold text-[#43805e]">
-                          SOURCES
-                        </p>
-
-                        <ul className="space-y-2">
-                          {message.citations.map((citation) => (
-                            <li
-                              key={citation.chunkId}
-                              className="flex items-center gap-2 text-xs text-gray-500"
-                            >
-                              <span className="text-[#43805e]">↗</span>
-                              <span>{citation.filename}</span>
-                              <span className="text-gray-400">
-                                · Chunk {citation.chunkIndex + 1}
-                              </span>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    ) : null}
+                  <div className="mt-8 grid gap-3 sm:grid-cols-3">
+                    {suggestions.map((suggestion) => (
+                      <button
+                        key={suggestion}
+                        onClick={() => sendMessage(suggestion)}
+                        className="rounded-2xl border border-[#e2e8e1] bg-white p-4 text-left text-sm leading-6 transition hover:border-[#8eb49a] hover:shadow-sm"
+                      >
+                        <span className="mb-4 block text-[#4d8b67]">↗</span>
+                        {suggestion}
+                      </button>
+                    ))}
                   </div>
-                ))}
+                </div>
+              ) : (
+                <div className="space-y-6">
+                  {messages.map((message, index) => (
+                    <div
+                      key={index}
+                      className={`rounded-2xl p-4 text-sm leading-7 ${
+                        message.role === "user"
+                          ? "ml-auto max-w-[85%] bg-[#e5efe6]"
+                          : "max-w-[90%] border border-[#e5e9e3] bg-white"
+                      }`}
+                    >
+                      <p className="mb-1 text-xs font-semibold text-gray-500">
+                        {message.role === "user" ? "You" : "Knowledge Copilot"}
+                      </p>
 
-                {isSearching && (
-                  <div className="max-w-[90%] rounded-2xl border border-[#e5e9e3] bg-white p-4">
-                    <p className="text-xs font-semibold text-gray-500">
-                      Knowledge Copilot
-                    </p>
-                    <p className="mt-2 text-sm text-gray-500">
-                      Searching your documents...
-                    </p>
-                  </div>
-                )}
-              </div>
-            )}
+                      <p className="whitespace-pre-wrap">{message.content}</p>
+
+                      {message.role === "assistant" &&
+                      message.citations?.length ? (
+                        <div className="mt-4 border-t border-[#e5e9e3] pt-3">
+                          <p className="mb-2 text-xs font-semibold text-[#43805e]">
+                            SOURCES
+                          </p>
+
+                          <ul className="space-y-2">
+                            {message.citations.map((citation) => (
+                              <li
+                                key={citation.chunkId}
+                                className="flex items-center gap-2 text-xs text-gray-500"
+                              >
+                                <span className="text-[#43805e]">↗</span>
+                                <span>{citation.filename}</span>
+                                <span className="text-gray-400">
+                                  · Chunk {citation.chunkIndex + 1}
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      ) : null}
+                    </div>
+                  ))}
+
+                  {isSearching && (
+                    <div className="max-w-[90%] rounded-2xl border border-[#e5e9e3] bg-white p-4">
+                      <p className="text-xs font-semibold text-gray-500">
+                        Knowledge Copilot
+                      </p>
+                      <p className="mt-2 text-sm text-gray-500">
+                        Searching your documents...
+                      </p>
+                    </div>
+                  )}
+                  <div ref={messagesEndRef} />
+                </div>
+              )}
+            </div>
 
             <form
               onSubmit={(event) => {
                 event.preventDefault();
                 sendMessage();
               }}
-              className="mt-8 rounded-2xl border border-[#dce4dc] bg-white p-3 shadow-sm"
+              className="mt-8 rounded-2xl border border-[#dce4dc] bg-white p-3 shadow-sm shrink-0"
             >
               <textarea
                 value={question}
