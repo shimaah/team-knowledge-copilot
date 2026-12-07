@@ -113,3 +113,66 @@ export async function POST(request: Request) {
     );
   }
 }
+
+export async function DELETE(request: Request) {
+  try {
+    const supabase = await createClient();
+
+    const {
+      data: { user },
+      error: authError,
+    } = await supabase.auth.getUser();
+
+    if (authError || !user) {
+      return NextResponse.json(
+        { error: "You must be signed in." },
+        { status: 401 },
+      );
+    }
+
+    const { searchParams } = new URL(request.url);
+    const conversationId = searchParams.get("id");
+
+    const validation = z.string().uuid().safeParse(conversationId);
+
+    if (!validation.success) {
+      return NextResponse.json(
+        { error: "Please provide a valid conversation ID." },
+        { status: 400 },
+      );
+    }
+
+    const { data, error } = await supabase
+      .from("conversations")
+      .delete()
+      .eq("id", validation.data)
+      .eq("owner_id", user.id)
+      .select("id")
+      .maybeSingle();
+
+    if (error) {
+      console.error("Conversation deletion failed:", error);
+
+      return NextResponse.json(
+        { error: "Could not delete the conversation." },
+        { status: 500 },
+      );
+    }
+
+    if (!data) {
+      return NextResponse.json(
+        { error: "Conversation not found." },
+        { status: 404 },
+      );
+    }
+
+    return NextResponse.json({ success: true });
+  } catch (error) {
+    console.error("Conversation deletion API error:", error);
+
+    return NextResponse.json(
+      { error: "An unexpected error occurred." },
+      { status: 500 },
+    );
+  }
+}

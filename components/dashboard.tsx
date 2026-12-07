@@ -57,6 +57,10 @@ export default function Home() {
   const [isLoadingConversations, setIsLoadingConversations] = useState(true);
   const [isLoadingConversation, setIsLoadingConversation] = useState(false);
   const [conversationError, setConversationError] = useState("");
+  const [deletingConversationId, setDeletingConversationId] = useState<
+    string | null
+  >(null);
+  const [conversationDeleteError, setConversationDeleteError] = useState("");
 
   useEffect(() => {
     let cancelled = false;
@@ -371,6 +375,57 @@ export default function Home() {
     setConversations(result.conversations ?? []);
   }
 
+  async function deleteConversation(id: string) {
+    const confirmed = window.confirm(
+      "Are you sure you want to delete this conversation? This action cannot be undone.",
+    );
+
+    if (!confirmed) return;
+
+    setDeletingConversationId(id);
+    setConversationDeleteError("");
+
+    try {
+      const response = await fetch(
+        `/api/conversations?id=${encodeURIComponent(id)}`,
+        { method: "DELETE" },
+      );
+
+      const result = await response.json();
+
+      if (!response.ok) {
+        throw new Error(result.error || "Could not delete conversation.");
+      }
+
+      const remainingConversations = conversations.filter(
+        (conversation) => conversation.id !== id,
+      );
+
+      setConversations(remainingConversations);
+
+      if (conversationId === id) {
+        if (remainingConversations.length > 0) {
+          await loadConversation(remainingConversations[0].id);
+        } else {
+          setConversationId(null);
+          setMessages([]);
+          setQuestion("");
+          setActiveTab("chat");
+        }
+      }
+    } catch (error) {
+      console.error("Failed to delete conversation:", error);
+
+      setConversationDeleteError(
+        error instanceof Error
+          ? error.message
+          : "Could not delete conversation.",
+      );
+    } finally {
+      setDeletingConversationId(null);
+    }
+  }
+
   async function sendMessage(text = question) {
     const trimmed = text.trim();
     if (!trimmed || isSearching || isLoadingConversation) return;
@@ -608,22 +663,49 @@ export default function Home() {
           ) : (
             <div className="max-h-64 space-y-1 overflow-y-auto">
               {conversations.map((conversation) => (
-                <button
+                <div
                   key={conversation.id}
-                  type="button"
-                  onClick={() => {
-                    void loadConversation(conversation.id);
-                  }}
-                  className={`w-full truncate rounded-xl px-3 py-2 text-left text-sm transition ${
+                  className={`group flex items-center gap-1 rounded-xl transition ${
                     conversationId === conversation.id
-                      ? "bg-[#eaf3ed] font-medium text-[#14583e]"
+                      ? "bg-[#eaf3ed] text-[#14583e]"
                       : "text-gray-600 hover:bg-gray-50"
                   }`}
-                  title={conversation.title}
                 >
-                  {conversation.title}
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void loadConversation(conversation.id);
+                    }}
+                    disabled={
+                      isLoadingConversation || deletingConversationId !== null
+                    }
+                    className="min-w-0 flex-1 truncate px-3 py-2 text-left text-sm disabled:cursor-wait"
+                    title={conversation.title}
+                  >
+                    {conversation.title}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => void deleteConversation(conversation.id)}
+                    disabled={deletingConversationId !== null}
+                    aria-label={`Delete conversation: ${conversation.title}`}
+                    title="Delete conversation"
+                    className="mr-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-gray-400 opacity-0 transition hover:bg-red-50 hover:text-red-600 focus:opacity-100 group-hover:opacity-100 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    {deletingConversationId === conversation.id ? (
+                      <span className="text-xs">…</span>
+                    ) : (
+                      "×"
+                    )}
+                  </button>
+                </div>
               ))}
+              {conversationDeleteError && (
+                <p role="alert" className="mt-2 px-2 text-xs text-red-600">
+                  {conversationDeleteError}
+                </p>
+              )}
             </div>
           )}
         </div>
